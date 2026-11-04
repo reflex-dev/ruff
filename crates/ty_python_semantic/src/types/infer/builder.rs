@@ -52,7 +52,8 @@ use crate::types::abstract_methods::{AbstractMethods, decorator_preserves_concre
 use crate::types::add_inferred_python_version_hint_to_diagnostic;
 use crate::types::annotation_target::{is_valid_annotation_target, receiver_method_scope};
 use crate::types::attribute_write::{
-    AssignmentAttributeMembers, assignment_attribute_members, nested_class_instance_override,
+    AssignmentAttributeMembers, assignment_attribute_members, is_symmetric_data_descriptor,
+    nested_class_instance_override,
 };
 use crate::types::call::bind::{
     ArgumentContextCache, ArgumentTypeContext, CallableDescription, CheckTypesMode, OverloadSet,
@@ -14254,13 +14255,17 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
             };
 
             // Arbitrary data descriptors can transform the assigned value, but slot descriptors
-            // write it directly into instance storage.
+            // write it directly into instance storage. Like pyright and mypy, we also narrow
+            // through symmetric data descriptors and properties, whose setter accepts exactly
+            // the type that their getter returns (astral-sh/ty#628).
             if uses_getattr
                 || assignment_attribute_members(db, env, value_ty, &attr.id)
                     .and_then(AssignmentAttributeMembers::type_member)
                     .and_then(|member| member.place.ignore_possibly_undefined())
                     .is_some_and(|ty| {
-                        ty.may_be_data_descriptor(db, env) && !matches!(ty, Type::SlotDescriptor(_))
+                        ty.may_be_data_descriptor(db, env)
+                            && !matches!(ty, Type::SlotDescriptor(_))
+                            && !is_symmetric_data_descriptor(db, env, ty, value_ty, &attr.id)
                     })
             {
                 builder.discard_dict_key_assignments_for(self.binding);
